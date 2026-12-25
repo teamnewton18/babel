@@ -1,5 +1,6 @@
 import { types as t } from "@babel/core";
-import type { PluginAPI, PluginObject, NodePath } from "@babel/core";
+import type { PluginAPI, PluginObject, NodePath, Scope } from "@babel/core";
+import annotateAsPure from "@babel/helper-annotate-as-pure";
 
 import { isLessThan } from "verkit";
 
@@ -43,6 +44,34 @@ export {
 };
 
 const versionKey = "@babel/plugin-class-features/version";
+
+const paramWrapperCalls = new WeakSet<t.CallExpression>();
+
+function isInFunctionParam(path: NodePath<t.Class>): boolean {
+  let scope: Scope | undefined = path.scope.parent;
+  while (scope) {
+    if (scope.path.isPattern()) {
+      return scope.parent!.path.isFunction();
+    }
+    if (scope.path.isBlockParent()) {
+      return false;
+    }
+    scope = scope.parent;
+  }
+  return false;
+}
+
+function getParamWrapperCall(path: NodePath<t.Class>): t.CallExpression | null {
+  const returnPath = path.parentPath;
+  if (!returnPath.isReturnStatement()) return null;
+  const blockPath = returnPath.parentPath;
+  if (!blockPath.isBlockStatement()) return null;
+  const arrowPath = blockPath.parentPath;
+  if (!arrowPath.isArrowFunctionExpression()) return null;
+  const callPath = arrowPath.parentPath;
+  if (!callPath.isCallExpression({ callee: arrowPath.node })) return null;
+  return paramWrapperCalls.has(callPath.node) ? callPath.node : null;
+}
 
 interface Options {
   name: string;
@@ -226,6 +255,23 @@ export function createClassFeaturePlugin({
         // Class bodies are always strict
         const strictFunction = needsStrictFunction(path, elements);
 
+        if (path.isClassExpression() && isInFunctionParam(path)) {
+          path.ensureFunctionName(false);
+          const body = t.blockStatement(
+            [t.returnStatement(path.node)],
+            strictFunction
+              ? [t.directive(t.directiveLiteral("use strict"))]
+              : [],
+          );
+          const call = t.callExpression(
+            t.arrowFunctionExpression([], body),
+            [],
+          );
+          paramWrapperCalls.add(call);
+          path.replaceWith(call);
+          return;
+        }
+
         const innerBinding = path.node.id;
         let ref: t.Identifier | null;
         if (!innerBinding || !pathIsClassDeclaration) {
@@ -305,13 +351,16 @@ export function createClassFeaturePlugin({
 
         // The strict function is pure if defining the class has no effects
         const { superClass } = path.node;
+        const isPure =
+          staticNodes.length === 0 &&
+          keysNodes.length === 0 &&
+          (!superClass || path.scope.isPure(superClass));
+        const paramWrapperCall = getParamWrapperCall(path);
+        if (paramWrapperCall && isPure) {
+          annotateAsPure(paramWrapperCall);
+        }
         const classPath = strictFunction
-          ? wrapInStrictFunction(
-              path,
-              staticNodes.length === 0 &&
-                keysNodes.length === 0 &&
-                (!superClass || path.scope.isPure(superClass)),
-            )
+          ? wrapInStrictFunction(path, isPure)
           : path;
 
         // rename to make ts happy
@@ -319,7 +368,7 @@ export function createClassFeaturePlugin({
         // The statement before which the moved code is inserted, when the
         // class expression is returned from the strict function
         const returnPath =
-          strictFunction && !pathIsClassDeclaration
+          (strictFunction || paramWrapperCall) && !pathIsClassDeclaration
             ? classPath.parentPath
             : null;
         // The paths of the inserted statements

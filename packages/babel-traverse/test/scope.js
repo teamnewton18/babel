@@ -1283,6 +1283,30 @@ describe("scope", () => {
       `);
       expect(program.scope.hasOwnBinding("ref")).toBe(true);
     });
+    it("registers the new binding outside function when pushed from a class inside a param initializer", () => {
+      const program = getPath("function f(a = class {}) {}");
+      const fn = program.get("body.0");
+      const classExpr = fn.get("params.0.right");
+      classExpr.scope.push({ id: t.identifier("ref") });
+      expect(program.toString()).toMatchInlineSnapshot(`
+        "var ref;
+        function f(a = class {}) {}"
+      `);
+      expect(program.scope.hasOwnBinding("ref")).toBe(true);
+      expect(fn.scope.hasOwnBinding("ref")).toBe(false);
+    });
+    it("registers the new binding outside arrow function when pushed from a class inside a param initializer", () => {
+      const program = getPath("(a = class {}) => {};");
+      const fn = program.get("body.0.expression");
+      const classExpr = fn.get("params.0.right");
+      classExpr.scope.push({ id: t.identifier("ref") });
+      expect(program.toString()).toMatchInlineSnapshot(`
+        "var ref;
+        (a = class {}) => {};"
+      `);
+      expect(program.scope.hasOwnBinding("ref")).toBe(true);
+      expect(fn.scope.hasOwnBinding("ref")).toBe(false);
+    });
     it("registers the new binding within IIFunctionExpression when it has no arguments", () => {
       const program = getPath("(function(a, b) {})()");
       const functionBody = program.get("body.0.expression.callee.body");

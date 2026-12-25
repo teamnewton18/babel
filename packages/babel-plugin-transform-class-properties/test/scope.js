@@ -105,4 +105,24 @@ describe("scope information of the inserted nodes", () => {
       getScopeErrors(`class E extends (0, B) { static y = super.x; }`),
     ).toEqual([]);
   });
+
+  it("classes in parameter defaults", () => {
+    expect(
+      getScopeErrors(`
+        function make(
+          Counter = class {
+            #n = 1;
+            static #s = 2;
+            static p = 3;
+            [k()] = 4;
+            get() {
+              return this.#n + Counter.#s;
+            }
+          }
+        ) {
+          return Counter;
+        }
+      `),
+    ).toEqual([]);
+  });
 });

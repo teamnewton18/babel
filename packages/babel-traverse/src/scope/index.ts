@@ -1087,13 +1087,20 @@ class Scope {
     _blockHoist?: number | undefined;
     kind?: "var" | "let" | "const";
   }) {
-    let path = this.path;
-
-    if (path.isPattern()) {
-      path = this.getPatternParent().path;
-    } else if (!path.isBlockStatement() && !path.isProgram()) {
-      path = this.getBlockParent().path;
+    let currentScope: Scope = this;
+    while (!currentScope.path.isBlockParent()) {
+      if (currentScope.path.isPattern()) {
+        currentScope = currentScope.getPatternParent();
+        break;
+      }
+      if (!currentScope.parent) {
+        throw new Error(
+          "We couldn't find a BlockStatement, For, Switch, Function, Loop or Program...",
+        );
+      }
+      currentScope = currentScope.parent;
     }
+    let path = currentScope.path;
 
     if (path.isSwitchStatement()) {
       path = (this.getFunctionParent() || this.getProgramParent()).path;
